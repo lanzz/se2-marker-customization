@@ -30,10 +30,21 @@ public static class ClearZone
         Vector2 offset = icon - centre;
         float dist = offset.Length();
         Vector2 dir = dist > 1e-3f ? offset / dist : new Vector2(0f, -1f); // dead centre: push up
+        pushed = PushAlong(centre, radius, dir, fp, dist);
+        return true;
+    }
 
+    /// <summary>
+    /// Nearest position along <paramref name="dir"/> (unit vector from the centre), at least
+    /// <paramref name="minDist"/> out, where the footprint clears the circle.
+    /// </summary>
+    public static Vector2 PushAlong(Vector2 centre, float radius, Vector2 dir, in Footprint fp, float minDist = 0f)
+    {
         // Distance along dir where the footprint is clear for sure: radius + the footprint's extent.
-        float lo = dist;
+        float lo = minDist;
         float hi = radius + (fp.Max - fp.Min).Length() + 1f;
+        if (!Overlaps(centre, radius, centre + dir * lo, fp))
+            return centre + dir * lo;
         for (int i = 0; i < 16; i++) // bisection, sub-pixel after 16 steps on a 4K screen
         {
             float mid = 0.5f * (lo + hi);
@@ -42,8 +53,7 @@ public static class ClearZone
             else
                 hi = mid;
         }
-        pushed = centre + dir * hi;
-        return true;
+        return centre + dir * hi;
     }
 
     /// <summary>True if the point lies inside the circle.</summary>

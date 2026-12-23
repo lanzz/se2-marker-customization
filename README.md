@@ -37,7 +37,9 @@ Prefer starting from Steam? Add this to the game's Launch Options instead:
   that would land inside it, or whose text would reach into it, are moved straight out to its
   edge. Each marker that was inside gets a small dot in its own colour where it really is, joined
   to the moved marker by a thin line (dot and line are drawn as one shape, so they're evenly
-  translucent).
+  translucent). When a dot is near the screen centre, tiny aiming moves would swing the moved
+  marker around the circle, so its direction is eased there (settles in about 0.1 s at dead
+  centre, fading to instant by half the circle's radius). The dot itself never lags.
 - Applies to everything on the HUD marker layer: GPS markers, antenna markers, ore detector
   markers, mission/objective markers. The map screen is left alone.
 - Settings are saved to `%APPDATA%\SpaceEngineers2\MarkerCustomization\settings.json` when you

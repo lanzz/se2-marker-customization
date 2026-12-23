@@ -1,4 +1,5 @@
 ﻿using Keen.Game2.Client.GameSystems.GPS;
+using Keen.Game2.Simulation.GameSystems.GPS;
 using Keen.VRage.Library.Mathematics;
 using Keen.VRage.Render.Contracts;
 
@@ -111,8 +112,21 @@ internal static class MarkerHooks
         bool focused = MathF.Abs(off.X) < focusHalf && MathF.Abs(off.Y) < focusHalf;
 
         var fp = EstimateFootprint(in settings, ref bunch, focused);
+        GPSMarker key = bunch.Markers[0].Marker;
         if (!ClearZone.TryPush(centre, radius, original, fp, out Vector2 pushed))
+        {
+            Smoothing.Forget(key);
             return;
+        }
+        // Near the centre a tiny move of the dot swings the push direction a lot: ease the
+        // direction there (lag fades out with distance from the centre; dot itself never lags).
+        Vector2 off2 = original - centre;
+        float dist = off2.Length();
+        float w = 1f - Math.Clamp(dist / (radius * SmoothZone), 0f, 1f);
+        float rawAngle = dist > 1e-3f ? MathF.Atan2(off2.Y, off2.X) : -MathF.PI / 2f;
+        float angle = Smoothing.Step(key, rawAngle, SmoothTau * w * w);
+        if (angle != rawAngle)
+            pushed = ClearZone.PushAlong(centre, radius, new Vector2(MathF.Cos(angle), MathF.Sin(angle)), fp);
         // Keep the icon on screen (big zones push top/bottom markers past the edge); it may then
         // overlap the circle a little, which beats vanishing.
         float h = settings.IconHalfSize;
@@ -149,6 +163,57 @@ internal static class MarkerHooks
             settings.Margin,
             MathF.Max(name.X, distance.X),
             name.Y + settings.NewLineMargin + distance.Y);
+    }
+
+    /// <summary>Smoothing applies while the dot is within this fraction of the clear-zone radius.</summary>
+    private const float SmoothZone = 0.5f;
+    /// <summary>Time constant (s) at dead centre: ~90% of a direction change within 0.1 s.</summary>
+    private const float SmoothTau = 0.045f;
+
+    /// <summary>
+    /// Per-marker eased push direction. Keyed by the bunch's first GPSMarker (reference identity,
+    /// stable across frames). An entry unused for a moment is dropped, so a marker that comes
+    /// back snaps to its real direction instead of sweeping from a stale one.
+    /// </summary>
+    private static class Smoothing
+    {
+        private struct State { public float Angle; public long Ticks; }
+
+        private static readonly Dictionary<GPSMarker, State> States = new(ReferenceEqualityComparer.Instance);
+        private static readonly object Gate = new();
+        private static long _lastPrune;
+        private static readonly long Stale = System.Diagnostics.Stopwatch.Frequency / 4; // 0.25 s
+
+        public static float Step(GPSMarker key, float raw, float tau)
+        {
+            long now = System.Diagnostics.Stopwatch.GetTimestamp();
+            lock (Gate)
+            {
+                if (now - _lastPrune > Stale * 4)
+                {
+                    _lastPrune = now;
+                    List<GPSMarker>? dead = null;
+                    foreach (var (k, v) in States)
+                        if (now - v.Ticks > Stale) (dead ??= new()).Add(k);
+                    if (dead != null) foreach (var k in dead) States.Remove(k);
+                }
+
+                float angle = raw;
+                if (tau > 0f && States.TryGetValue(key, out var st) && now - st.Ticks <= Stale)
+                {
+                    float dt = (now - st.Ticks) / (float)System.Diagnostics.Stopwatch.Frequency;
+                    float delta = MathF.IEEERemainder(raw - st.Angle, 2f * MathF.PI); // shortest way round
+                    angle = st.Angle + delta * (1f - MathF.Exp(-dt / tau));
+                }
+                States[key] = new State { Angle = angle, Ticks = now };
+                return angle;
+            }
+        }
+
+        public static void Forget(GPSMarker key)
+        {
+            lock (Gate) States.Remove(key);
+        }
     }
 
     private static readonly float Cos22 = MathF.Cos(MathF.PI / 8f);
